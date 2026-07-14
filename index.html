@@ -1,0 +1,1319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>우주 동역학 로켓 발사 시뮬레이터</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800&family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #0b0f19;
+            color: #f3f4f6;
+            overflow-x: hidden;
+        }
+        .orbitron {
+            font-family: 'Orbitron', sans-serif;
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #374151;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #4b5563;
+        }
+        /* Animation keyframes */
+        @keyframes pulse-slow {
+            0%, 100% { opacity: 0.3; }
+            50% { opacity: 0.8; }
+        }
+        .pulse-glow {
+            animation: pulse-slow 2s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<div id="root" class="flex-grow flex flex-col"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// --- 로켓 원시 데이터 데이터베이스 ---
+const ROCKET_PRESETS = {
+    falcon9: {
+        id: "falcon9",
+        name: "Falcon 9 Block 5",
+        type: "liquid",
+        fuelName: "RP-1 / 액체산소 (Liquid)",
+        dryMass: 22087, // kg
+        nominalFuelMass: 411000, // kg
+        thrust: 7605000, // N (해수면)
+        isp: 285, // s
+        burnTime: 152.36, // s
+        maxFuelLimit: 600000, // 최대 한도 조절용
+        minFuelLimit: 50000,
+        height: 70, // m (스케일 렌더링용)
+        color: "#ffffff",
+        flameColor: "#ff7700",
+        desc: "스페이스X의 재사용 가능 가스발생기 사이클 로켓. 고효율 저온연료 가압 시스템 장착."
+    },
+    saturnV: {
+        id: "saturnV",
+        name: "Saturn V S-IC (1단)",
+        type: "liquid",
+        fuelName: "RP-1 / 액체산소 (Liquid)",
+        dryMass: 137000,
+        nominalFuelMass: 2077000,
+        thrust: 33000000,
+        isp: 260,
+        burnTime: 150,
+        maxFuelLimit: 3000000,
+        minFuelLimit: 500000,
+        height: 42,
+        color: "#eaeaea",
+        flameColor: "#ffaa00",
+        desc: "아폴로 달 탐사용 초대형 추진체. 거대한 중량으로 이륙 초기 엄격한 발사 각도 마진 요구."
+    },
+    deltaIV: {
+        id: "deltaIV",
+        name: "Delta IV Heavy CBC",
+        type: "liquid",
+        fuelName: "LH2 / 액체산소 (극저온)",
+        dryMass: 26760,
+        nominalFuelMass: 200400,
+        thrust: 3140000,
+        isp: 360,
+        burnTime: 246,
+        maxFuelLimit: 400000,
+        minFuelLimit: 50000,
+        height: 40,
+        color: "#ef4444",
+        flameColor: "#38bdf8", // 수소 화염 특유의 푸른빛
+        desc: "친환경 액체수소 추진식 부스터. 최고의 연소 효율(Isp)을 지녔으나 저밀도로 구조가 큼."
+    },
+    shuttleSrb: {
+        id: "shuttleSrb",
+        name: "Space Shuttle SRB",
+        type: "solid",
+        fuelName: "APCP 고체 화합물 (Solid)",
+        dryMass: 91000,
+        nominalFuelMass: 500000,
+        thrust: 12000000,
+        isp: 242,
+        burnTime: 123,
+        maxFuelLimit: 800000,
+        minFuelLimit: 100000,
+        height: 45,
+        color: "#fbbf24",
+        flameColor: "#ff5500",
+        desc: "우주왕복선의 강력한 가속 부스터. 점화 후 출력 차단이나 연료 유량 조절이 불가능함."
+    },
+    galileo1: {
+        id: "galileo1",
+        name: "Galileo-1 (KNSB 설탕로켓)",
+        type: "knsb",
+        fuelName: "질산칼륨 & 소르비톨 (KNSB)",
+        dryMass: 0.70, // kg
+        nominalFuelMass: 0.30, // kg
+        thrust: 100, // N
+        isp: 120, // s
+        burnTime: 3.5, // s
+        maxFuelLimit: 2.0,
+        minFuelLimit: 0.02,
+        height: 1.2,
+        color: "#cbd5e1",
+        flameColor: "#e2e8f0", // 백색 짙은 연기 및 화염
+        desc: "갈릴레오 우주센터와 아마추어 팀이 직접 제작 및 운영하는 실용 소형 고체 모터 모델."
+    }
+};
+
+function App() {
+    // --- State 관리 ---
+    const [selectedRocketId, setSelectedRocketId] = useState("galileo1");
+    const activePreset = ROCKET_PRESETS[selectedRocketId];
+
+    // 사용자가 제어하는 발사 변수들
+    const [launchAngle, setLaunchAngle] = useState(90); // deg (90: 수직)
+    const [fuelMass, setFuelMass] = useState(activePreset.nominalFuelMass);
+    const [throttle, setThrottle] = useState(100); // % (엔진 추력 비례)
+    
+    // 시뮬레이션 상태 관련
+    const [simStatus, setSimStatus] = useState("idle"); // idle, launching, running, success, crashed
+    const [crashReason, setCrashReason] = useState("");
+    const [showIntro, setShowIntro] = useState(true);
+
+    // 실시간 비행 텔레메트리 데이터
+    const [altitude, setAltitude] = useState(0); // m
+    const [velocity, setVelocity] = useState(0); // m/s
+    const [maxAltitude, setMaxAltitude] = useState(0);
+    const [gForce, setGForce] = useState(1.0); // G
+    const [currentFuel, setCurrentFuel] = useState(activePreset.nominalFuelMass);
+    const [elapsedTime, setElapsedTime] = useState(0); // s
+
+    const canvasRef = useRef(null);
+    const simRef = useRef({
+        status: "idle", // 루프 컨트롤용 레퍼런스
+        x: 0, y: 0,
+        vx: 0, vy: 0,
+        angle: 90,
+        mass: 0,
+        fuel: 0,
+        elapsed: 0,
+        particles: [],
+        stars: [],
+        terrain: [],
+        trail: [],
+        tumbleAngle: 0,
+        tumbleSpeed: 0,
+        explosionPhase: 0,
+        successSparkles: []
+    });
+
+    // 로켓 스위치 시 변수 초기화
+    useEffect(() => {
+        setFuelMass(activePreset.nominalFuelMass);
+        setCurrentFuel(activePreset.nominalFuelMass);
+        simRef.current.status = "idle";
+        setSimStatus("idle");
+        resetTelemetry();
+    }, [selectedRocketId]);
+
+    const resetTelemetry = () => {
+        setAltitude(0);
+        setVelocity(0);
+        setMaxAltitude(0);
+        setGForce(1.0);
+        setCurrentFuel(fuelMass);
+        setElapsedTime(0);
+    };
+
+    // --- Calculations for Diagnostics ---
+    const currentTotalMass = activePreset.dryMass + fuelMass;
+    const currentThrust = activePreset.thrust * (throttle / 100);
+    const nominalTWR = currentThrust / (currentTotalMass * 9.81);
+    const radAngle = (launchAngle * Math.PI) / 180;
+    const verticalTWR = (currentThrust * Math.sin(radAngle)) / (currentTotalMass * 9.81);
+
+    const railLength = selectedRocketId === "galileo1" ? 1.5 : 50;
+    const accelerationLimit = (currentThrust / currentTotalMass) - 9.81;
+    let estimatedExitSpeed = 0;
+    if (accelerationLimit > 0) {
+        estimatedExitSpeed = Math.sqrt(2 * railLength * accelerationLimit);
+    }
+
+    let twrDiagnostic = "normal";
+    if (verticalTWR <= 1.0) twrDiagnostic = "danger";
+    else if (verticalTWR < 1.3 && selectedRocketId !== "galileo1") twrDiagnostic = "warning";
+    else if (verticalTWR < 4.0 && selectedRocketId === "galileo1") twrDiagnostic = "warning";
+
+    let angleDiagnostic = "normal";
+    if (launchAngle < 30) angleDiagnostic = "danger";
+    else if (launchAngle < 50) angleDiagnostic = "warning";
+
+    // 공기역학 안정 이탈 속도 체크 수정됨 (대형 발사체 기준 완화: 능동제어 감안)
+    const minExitSpeedLimit = selectedRocketId === "galileo1" ? 13.8 : 15.0; 
+    let stabilityDiagnostic = "normal";
+    if (verticalTWR <= 1.0 || estimatedExitSpeed === 0) stabilityDiagnostic = "danger";
+    else if (estimatedExitSpeed < minExitSpeedLimit) stabilityDiagnostic = "warning";
+
+    // --- Canvas Graphics Initialization ---
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        
+        const resizeCanvas = () => {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+            
+            const tempStars = [];
+            for (let i = 0; i < 150; i++) {
+                tempStars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    size: Math.random() * 1.5 + 0.5,
+                    twinkleSpeed: 0.02 + Math.random() * 0.05,
+                    phase: Math.random() * Math.PI
+                });
+            }
+            simRef.current.stars = tempStars;
+
+            const tempTerrain = [];
+            const steps = 40;
+            const stepWidth = canvas.width / steps;
+            for (let i = 0; i <= steps; i++) {
+                tempTerrain.push({
+                    x: i * stepWidth,
+                    y: canvas.height - 30 + (Math.sin(i * 0.4) * 5)
+                });
+            }
+            simRef.current.terrain = tempTerrain;
+        };
+
+        resizeCanvas();
+        window.addEventListener("resize", resizeCanvas);
+        
+        renderFrame();
+
+        return () => window.removeEventListener("resize", resizeCanvas);
+    }, [selectedRocketId]);
+
+    useEffect(() => {
+        if (simStatus === "idle") {
+            renderFrame();
+        }
+    }, [launchAngle, fuelMass, throttle, selectedRocketId]);
+
+    // --- Core Physics Render Engine ---
+    const renderFrame = () => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width;
+        const H = canvas.height;
+
+        const currentStatus = simRef.current.status;
+        const currentAlt = Math.max(0, simRef.current.y || 0);
+
+        ctx.fillStyle = "#090d16";
+        ctx.fillRect(0, 0, W, H);
+
+        const altOffset = Math.min(currentAlt / (selectedRocketId === "galileo1" ? 1000 : 80000), 1);
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+        skyGrad.addColorStop(0, "#020617");
+        skyGrad.addColorStop(1, blendColors("#1e3a8a", "#020617", altOffset));
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = "#ffffff";
+        simRef.current.stars.forEach(star => {
+            star.phase += star.twinkleSpeed;
+            const alpha = 0.3 + Math.abs(Math.sin(star.phase)) * 0.7;
+            ctx.globalAlpha = alpha;
+            let starY = star.y;
+            if (currentStatus === "running" || currentStatus === "success" || currentStatus === "crashed") {
+                starY = (star.y + (currentAlt * 0.05)) % H;
+            }
+            ctx.fillRect(star.x, starY, star.size, star.size);
+        });
+        ctx.globalAlpha = 1.0;
+
+        if (currentAlt > 15000 && selectedRocketId !== "galileo1") {
+            const earthProgress = Math.min((currentAlt - 15000) / 100000, 1);
+            ctx.beginPath();
+            ctx.arc(W / 2, H * 5 + (350 * (1 - earthProgress)), H * 4.5, 0, Math.PI * 2);
+            const earthGrad = ctx.createRadialGradient(W/2, H*2, 10, W/2, H*4, H*3.5);
+            earthGrad.addColorStop(0, "#38bdf8");
+            earthGrad.addColorStop(0.1, "#1d4ed8");
+            earthGrad.addColorStop(0.3, "#030712");
+            ctx.fillStyle = earthGrad;
+            ctx.fill();
+        }
+
+        const terrainOffset = Math.max(0, currentAlt * 0.8);
+        if (terrainOffset < H) {
+            ctx.save();
+            ctx.translate(0, terrainOffset);
+            
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.moveTo(0, H);
+            simRef.current.terrain.forEach(pt => ctx.lineTo(pt.x, pt.y));
+            ctx.lineTo(W, H);
+            ctx.fill();
+
+            const towerX = W / 2 - 40;
+            const towerY = H - 150;
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(towerX, towerY, 20, 120);
+            for (let i = 0; i < 6; i++) {
+                ctx.beginPath();
+                ctx.moveTo(towerX, towerY + i*20);
+                ctx.lineTo(towerX + 20, towerY + (i+1)*20);
+                ctx.stroke();
+            }
+
+            if (selectedRocketId === "galileo1") {
+                ctx.strokeStyle = "#94a3b8";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                const railRad = (launchAngle * Math.PI) / 180;
+                ctx.moveTo(W / 2, H - 30);
+                ctx.lineTo(W / 2 + Math.cos(railRad) * 45, H - 30 - Math.sin(railRad) * 45);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        if (simRef.current.trail.length > 1) {
+            ctx.save();
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.25)";
+            ctx.lineWidth = selectedRocketId === "galileo1" ? 3 : 12;
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            simRef.current.trail.forEach((pt, idx) => {
+                const viewY = getRelativeY(pt.y, currentAlt, H);
+                if (idx === 0) ctx.moveTo(pt.x, viewY);
+                else ctx.lineTo(pt.x, viewY);
+            });
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        ctx.save();
+        
+        let rocketX = W / 2;
+        let rocketY = H - 30;
+        let rAngle = (90 - launchAngle) * Math.PI / 180;
+
+        if (currentStatus === "running" || currentStatus === "success" || currentStatus === "crashed") {
+            rocketX = simRef.current.x;
+            rocketY = getRelativeY(simRef.current.y, currentAlt, H);
+            rAngle = simRef.current.tumbleAngle;
+        }
+
+        if (currentStatus === "idle") {
+            ctx.strokeStyle = "#10b981";
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            ctx.moveTo(W / 2, H - 30);
+            const arrowLength = 70;
+            const indicatorAngle = (launchAngle * Math.PI) / 180;
+            const targetX = W / 2 + Math.cos(indicatorAngle) * arrowLength;
+            const targetY = H - 30 - Math.sin(indicatorAngle) * arrowLength;
+            ctx.lineTo(targetX, targetY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            ctx.fillStyle = "#10b981";
+            ctx.beginPath();
+            ctx.arc(targetX, targetY, 4, 0, Math.PI*2);
+            ctx.fill();
+        }
+
+        ctx.translate(rocketX, rocketY);
+        ctx.rotate(rAngle);
+
+        const scale = selectedRocketId === "galileo1" ? 15 : 28;
+        
+        ctx.fillStyle = activePreset.color;
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.rect(-scale*0.2, -scale, scale*0.4, scale);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = selectedRocketId === "deltaIV" ? "#ef4444" : "#475569";
+        ctx.beginPath();
+        ctx.moveTo(-scale*0.2, -scale);
+        ctx.quadraticCurveTo(0, -scale*1.4, scale*0.2, -scale);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#1e293b";
+        ctx.beginPath();
+        ctx.moveTo(-scale*0.2, -scale*0.3);
+        ctx.lineTo(-scale*0.5, 0);
+        ctx.lineTo(-scale*0.2, 0);
+        ctx.moveTo(scale*0.2, -scale*0.3);
+        ctx.lineTo(scale*0.5, 0);
+        ctx.lineTo(scale*0.2, 0);
+        ctx.fill();
+
+        ctx.fillStyle = "#334155";
+        ctx.fillRect(-scale*0.1, 0, scale*0.2, scale*0.1);
+
+        if (currentStatus === "running" && simRef.current.fuel > 0) {
+            const flameIntensity = 1 + Math.random() * 0.3;
+            ctx.fillStyle = activePreset.flameColor;
+            ctx.beginPath();
+            ctx.moveTo(-scale*0.15, scale*0.1);
+            ctx.lineTo(0, scale * 1.1 * flameIntensity);
+            ctx.lineTo(scale*0.15, scale*0.1);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.moveTo(-scale*0.08, scale*0.1);
+            ctx.lineTo(0, scale * 0.6 * flameIntensity);
+            ctx.lineTo(scale*0.08, scale*0.1);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        ctx.restore();
+
+        simRef.current.particles.forEach((p, idx) => {
+            ctx.save();
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = p.alpha;
+            ctx.beginPath();
+            ctx.arc(p.x, getRelativeY(p.y, currentAlt, H), p.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        });
+
+        if (currentStatus === "crashed" && simRef.current.explosionPhase > 0) {
+            ctx.save();
+            const expRadius = simRef.current.explosionPhase * 8;
+            const expX = simRef.current.x;
+            const expY = getRelativeY(simRef.current.y, currentAlt, H);
+            
+            const expGrad = ctx.createRadialGradient(expX, expY, 2, expX, expY, expRadius);
+            expGrad.addColorStop(0, "#ffffff");
+            expGrad.addColorStop(0.2, "#f97316");
+            expGrad.addColorStop(0.6, "rgba(239, 68, 68, 0.4)");
+            expGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
+            
+            ctx.fillStyle = expGrad;
+            ctx.beginPath();
+            ctx.arc(expX, expY, expRadius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        if (currentStatus === "success") {
+            ctx.save();
+            simRef.current.successSparkles.forEach(spark => {
+                ctx.fillStyle = spark.color;
+                ctx.globalAlpha = spark.alpha;
+                ctx.beginPath();
+                ctx.arc(spark.x, spark.y, spark.size, 0, Math.PI*2);
+                ctx.fill();
+            });
+            ctx.restore();
+        }
+    };
+
+    const getRelativeY = (worldY, cameraAlt, screenH) => {
+        const startScrollAlt = 120;
+        if (cameraAlt < startScrollAlt) {
+            return screenH - 30 - worldY;
+        } else {
+            return screenH - 30 - startScrollAlt - (worldY - cameraAlt);
+        }
+    };
+
+    const blendColors = (color1, color2, percentage) => {
+        const hex = (x) => {
+            const h = x.toString(16);
+            return h.length === 1 ? '0' + h : h;
+        };
+        const r1 = parseInt(color1.substring(1, 3), 16);
+        const g1 = parseInt(color1.substring(3, 5), 16);
+        const b1 = parseInt(color1.substring(5, 7), 16);
+
+        const r2 = parseInt(color2.substring(1, 3), 16);
+        const g2 = parseInt(color2.substring(3, 5), 16);
+        const b2 = parseInt(color2.substring(5, 7), 16);
+
+        const r = Math.round(r1 * (1 - percentage) + r2 * percentage);
+        const g = Math.round(g1 * (1 - percentage) + g2 * percentage);
+        const b = Math.round(b1 * (1 - percentage) + b2 * percentage);
+
+        return `#${hex(r)}${hex(g)}${hex(b)}`;
+    };
+
+    // --- Core Physics Simulation Tick Loop ---
+    const startLaunchSimulation = () => {
+        if (simStatus === "running" || simStatus === "launching") return;
+        
+        resetTelemetry();
+        simRef.current.status = "running";
+        setSimStatus("running");
+        
+        const canvas = canvasRef.current;
+        const W = canvas.width;
+        
+        simRef.current = {
+            status: "running",
+            x: W / 2,
+            y: 0,
+            vx: 0,
+            vy: 0,
+            angle: launchAngle,
+            mass: activePreset.dryMass + fuelMass,
+            fuel: fuelMass,
+            elapsed: 0,
+            particles: [],
+            stars: simRef.current.stars,
+            terrain: simRef.current.terrain,
+            trail: [{ x: W / 2, y: 0 }],
+            tumbleAngle: (90 - launchAngle) * Math.PI / 180,
+            tumbleSpeed: 0,
+            explosionPhase: 0,
+            successSparkles: []
+        };
+
+        let lastTime = performance.now();
+        let frameCount = 0;
+
+        const loop = (time) => {
+            // 대형 로켓의 경우 사용자의 대기 시간을 줄여주기 위해 4배속 시뮬레이션 적용 (Time Warp)
+            const timeScale = selectedRocketId === "galileo1" ? 1 : 4; 
+            const dt = Math.min((time - lastTime) / 1000, 0.05) * timeScale;
+            lastTime = time;
+            
+            const currentSim = simRef.current;
+            currentSim.elapsed += dt;
+
+            let thrustActive = currentSim.fuel > 0;
+            let currentF = 0;
+            if (thrustActive) {
+                const effectiveThrottle = activePreset.type === "solid" ? 100 : throttle;
+                currentF = activePreset.thrust * (effectiveThrottle / 100);
+                
+                const g0 = 9.81;
+                const mDot = currentF / (activePreset.isp * g0);
+                const fuelBurned = mDot * dt;
+
+                if (currentSim.fuel > fuelBurned) {
+                    currentSim.fuel -= fuelBurned;
+                    currentSim.mass -= fuelBurned;
+                } else {
+                    currentSim.mass -= currentSim.fuel;
+                    currentSim.fuel = 0;
+                }
+            }
+
+            const currentRad = ((90 - (currentSim.tumbleAngle * 180 / Math.PI)) * Math.PI) / 180;
+            const Fx = currentF * Math.cos(currentRad);
+            const Fy = currentF * Math.sin(currentRad);
+
+            const maxAtmosphere = selectedRocketId === "galileo1" ? 300 : 50000;
+            const airDensity = Math.max(0, 1.225 * (1 - currentSim.y / maxAtmosphere));
+            const dragCd = 0.35;
+            const refArea = selectedRocketId === "galileo1" ? 0.0016 : 12;
+            
+            const currentSpeed = Math.sqrt(currentSim.vx * currentSim.vx + currentSim.vy * currentSim.vy);
+            const dragF = 0.5 * airDensity * currentSpeed * currentSpeed * dragCd * refArea;
+
+            let dragFx = 0;
+            let dragFy = 0;
+            if (currentSpeed > 0) {
+                dragFx = -dragF * (currentSim.vx / currentSpeed);
+                dragFy = -dragF * (currentSim.vy / currentSpeed);
+            }
+
+            const gravityForce = currentSim.mass * 9.81;
+            const ax = (Fx + dragFx) / currentSim.mass;
+            const ay = (Fy + dragFy - gravityForce) / currentSim.mass;
+
+            const instG = Math.sqrt(ax*ax + (ay + 9.81)*(ay + 9.81)) / 9.81;
+            setGForce(Math.round(instG * 10) / 10);
+
+            const isInsideRail = currentSim.y < railLength;
+            let canLiftOff = true;
+
+            if (isInsideRail && verticalTWR <= 1.0) {
+                canLiftOff = false;
+            }
+
+            if (!canLiftOff) {
+                spawnPadSmoke(currentSim);
+                if (currentSim.elapsed > 2.2) {
+                    currentSim.status = "crashed";
+                    setSimStatus("crashed");
+                    setCrashReason(`[과중량 리프트오프 실패] 이륙 추력 대 중량비(TWR)가 ${verticalTWR.toFixed(2)}입니다. 기체가 지면을 이탈하지 못하고 연소 압력으로 폭발했습니다.`);
+                    triggerExplosion(currentSim);
+                    return;
+                }
+            } else {
+                currentSim.vx += ax * dt;
+                currentSim.vy += ay * dt;
+                currentSim.x += currentSim.vx * dt * (selectedRocketId === "galileo1" ? 25 : 0.05);
+                currentSim.y += currentSim.vy * dt;
+            }
+
+            if (currentSim.y >= railLength) {
+                const vExitActual = Math.sqrt(currentSim.vx*currentSim.vx + currentSim.vy*currentSim.vy);
+                const isUnstableSpeed = vExitActual < minExitSpeedLimit;
+
+                if (isUnstableSpeed || launchAngle < 34.0) {
+                    currentSim.tumbleSpeed += 1.5 * dt;
+                    currentSim.tumbleAngle += currentSim.tumbleSpeed * dt;
+                    
+                    if (Math.abs(currentSim.tumbleAngle) > 1.2) {
+                        currentSim.status = "crashed";
+                        setSimStatus("crashed");
+                        setCrashReason(`[공기역학 복원 제어 손실] 가이드 레일 이탈 속도가 ${vExitActual.toFixed(1)} m/s로 안전 하한선을 밑돌았습니다. 횡풍을 맞아 기체가 자세를 잃고 대기 항력의 차이로 공중 폭발했습니다.`);
+                        triggerExplosion(currentSim);
+                        return;
+                    }
+                } else {
+                    const targetTumbleAngle = (90 - launchAngle) * Math.PI / 180;
+                    currentSim.tumbleAngle += (targetTumbleAngle - currentSim.tumbleAngle) * 0.1;
+                }
+            }
+
+            if (currentSim.y < 0 && currentSim.elapsed > 0.5) {
+                currentSim.status = "crashed";
+                setSimStatus("crashed");
+                setCrashReason("[지상 탄도 낙하 충격] 연료 부족 또는 너무 누운 발사 각도로 인해 포물선 낙하하며 지면에 강하게 충돌하였습니다.");
+                triggerExplosion(currentSim);
+                return;
+            }
+
+            const roundAltitude = Math.max(0, Math.round(currentSim.y * 10) / 10);
+            const roundVelocity = Math.round(currentSim.vy * 10) / 10;
+            
+            setAltitude(roundAltitude);
+            setVelocity(roundVelocity);
+            if (roundAltitude > maxAltitude) setMaxAltitude(roundAltitude);
+            setCurrentFuel(Math.round(currentSim.fuel * 10) / 10);
+            setElapsedTime(Math.round(currentSim.elapsed * 100) / 100);
+
+            if (currentSim.fuel === 0 && currentSim.vy <= 0) {
+                const targetOrbitHeight = selectedRocketId === "galileo1" ? 150 : 60000;
+                
+                if (currentSim.y < targetOrbitHeight) {
+                    currentSim.status = "crashed";
+                    setSimStatus("crashed");
+                    setCrashReason(`[연료 소진 및 탄도 추락] 도달한 정점 고도가 ${roundAltitude.toFixed(0)}m로 궤도 진입 기준(${targetOrbitHeight}m)에 미치지 못하여 낙하 추락했습니다.`);
+                    triggerExplosion(currentSim);
+                    return;
+                } else {
+                    currentSim.status = "success";
+                    setSimStatus("success");
+                    return;
+                }
+            }
+
+            const absoluteOrbit = selectedRocketId === "galileo1" ? 350 : 120000;
+            if (currentSim.y >= absoluteOrbit) {
+                currentSim.status = "success";
+                setSimStatus("success");
+                return;
+            }
+
+            if (thrustActive) spawnEngineSmoke(currentSim);
+            updateParticles(currentSim, dt);
+
+            frameCount++;
+            if (frameCount % 4 === 0) {
+                currentSim.trail.push({ x: currentSim.x, y: currentSim.y });
+                if (currentSim.trail.length > 80) currentSim.trail.shift();
+            }
+
+            renderFrame();
+            
+            // Stale Closure Fix: 무한루프를 방지하기 위해 simRef의 상태를 직접 체크
+            if (simRef.current.status === "running") {
+                requestAnimationFrame(loop);
+            }
+        };
+
+        requestAnimationFrame(loop);
+    };
+
+    const spawnEngineSmoke = (sim) => {
+        const rad = sim.tumbleAngle;
+        const scale = selectedRocketId === "galileo1" ? 15 : 28;
+        const nozzleX = sim.x + Math.sin(rad) * scale;
+        const nozzleY = sim.y - Math.cos(rad) * scale;
+
+        for (let i = 0; i < 3; i++) {
+            sim.particles.push({
+                x: nozzleX + (Math.random() - 0.5) * 5,
+                y: nozzleY + (Math.random() - 0.5) * 5,
+                vx: Math.sin(rad) * (150 + Math.random() * 100) + (Math.random() - 0.5) * 40,
+                vy: -Math.cos(rad) * (150 + Math.random() * 100) + (Math.random() - 0.5) * 40,
+                color: Math.random() > 0.4 ? activePreset.flameColor : "#64748b",
+                alpha: 1.0,
+                decay: 1.2 + Math.random() * 2.5,
+                size: Math.random() * 6 + 3
+            });
+        }
+    };
+
+    const spawnPadSmoke = (sim) => {
+        const canvas = canvasRef.current;
+        for (let i = 0; i < 4; i++) {
+            sim.particles.push({
+                x: canvas.width / 2 + (Math.random() - 0.5) * 35,
+                y: 0,
+                vx: (Math.random() - 0.5) * 80,
+                vy: Math.random() * 50,
+                color: "#ff3700",
+                alpha: 0.9,
+                decay: 1.0,
+                size: Math.random() * 10 + 5
+            });
+        }
+    };
+
+    const updateParticles = (sim, dt) => {
+        sim.particles.forEach((p, idx) => {
+            p.x += p.vx * dt * 0.1;
+            p.y += p.vy * dt * 0.1;
+            p.alpha -= p.decay * dt;
+            p.size += 5 * dt;
+        });
+        sim.particles = sim.particles.filter(p => p.alpha > 0);
+    };
+
+    const triggerExplosion = (sim) => {
+        let phase = 0;
+        const expInterval = setInterval(() => {
+            phase += 1;
+            sim.explosionPhase = phase;
+            
+            for (let i = 0; i < 15; i++) {
+                sim.particles.push({
+                    x: sim.x,
+                    y: sim.y,
+                    vx: (Math.random() - 0.5) * 400,
+                    vy: (Math.random() - 0.5) * 400,
+                    color: Math.random() > 0.5 ? "#f97316" : "#ff0000",
+                    alpha: 1.0,
+                    decay: 1.0 + Math.random() * 2.0,
+                    size: Math.random() * 8 + 4
+                });
+            }
+            
+            renderFrame();
+            if (phase > 12) {
+                clearInterval(expInterval);
+            }
+        }, 30);
+    };
+
+    useEffect(() => {
+        if (simStatus !== "success") return;
+
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width;
+        const H = canvas.height;
+
+        const colors = ["#38bdf8", "#fbbf24", "#34d399", "#f43f5e", "#a855f7", "#ffffff"];
+        const sparkles = [];
+        for (let i = 0; i < 120; i++) {
+            sparkles.push({
+                x: W / 2,
+                y: H / 2 - 100,
+                vx: (Math.random() - 0.5) * 350,
+                vy: (Math.random() - 0.5) * 350 - 100,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                alpha: 1.0,
+                decay: 0.4 + Math.random() * 0.6,
+                size: Math.random() * 5 + 2
+            });
+        }
+        simRef.current.successSparkles = sparkles;
+
+        let lastTime = performance.now();
+        const successLoop = (time) => {
+            const dt = (time - lastTime) / 1000;
+            lastTime = time;
+
+            simRef.current.successSparkles.forEach(spark => {
+                spark.x += spark.vx * dt;
+                spark.y += spark.vy * dt;
+                spark.vy += 80 * dt;
+                spark.alpha -= spark.decay * dt;
+            });
+            simRef.current.successSparkles = simRef.current.successSparkles.filter(s => s.alpha > 0);
+
+            renderFrame();
+
+            if (simRef.current.successSparkles.length > 0 && simRef.current.status === "success") {
+                requestAnimationFrame(successLoop);
+            }
+        };
+
+        requestAnimationFrame(successLoop);
+    }, [simStatus]);
+
+
+    return (
+        <div className="flex-grow flex flex-col h-full overflow-hidden">
+            <header className="bg-slate-900 border-b border-slate-800 py-3 px-6 flex justify-between items-center shadow-lg">
+                <div className="flex items-center space-x-3">
+                    <div className="w-10 h-10 rounded-lg bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-500/20">
+                        <i className="fa-solid fa-rocket text-xl text-white"></i>
+                    </div>
+                    <div>
+                        <h1 className="orbitron text-lg font-extrabold tracking-wider bg-gradient-to-r from-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+                            NEO-PHYSICS
+                        </h1>
+                        <p className="text-[10px] text-slate-400">우주 비행 동역학 발사 시뮬레이터</p>
+                    </div>
+                </div>
+                <div className="flex items-center space-x-4">
+                    <button 
+                        onClick={() => setShowIntro(true)} 
+                        className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium py-1.5 px-3 rounded-md transition border border-slate-700"
+                    >
+                        <i className="fa-solid fa-circle-question mr-1"></i> 사용 매뉴얼
+                    </button>
+                    <div className="text-[11px] bg-indigo-950/50 border border-indigo-800/60 rounded px-2.5 py-1 text-indigo-300 orbitron">
+                        <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
+                        SOLAR SYSTEM INTERFACE V2.0
+                    </div>
+                </div>
+            </header>
+
+            <div className="flex-grow grid grid-cols-1 lg:grid-cols-12 overflow-hidden h-full">
+                <aside className="lg:col-span-4 bg-slate-950/70 border-r border-slate-900 p-5 overflow-y-auto flex flex-col space-y-6">
+                    <div>
+                        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-widest mb-3">
+                            <i className="fa-solid fa-satellite-dish mr-1 text-indigo-500"></i> STEP 1: 발사 기체 선택
+                        </h2>
+                        
+                        <div className="grid grid-cols-2 gap-2">
+                            {Object.values(ROCKET_PRESETS).map(rocket => (
+                                <button
+                                    key={rocket.id}
+                                    onClick={() => {
+                                        if (simStatus === "running") return;
+                                        setSelectedRocketId(rocket.id);
+                                    }}
+                                    disabled={simStatus === "running"}
+                                    className={`p-3 rounded-lg border text-left transition relative flex flex-col justify-between ${
+                                        selectedRocketId === rocket.id
+                                            ? "border-indigo-500 bg-indigo-950/40 text-white shadow-md shadow-indigo-950"
+                                            : "border-slate-800 bg-slate-900/40 text-slate-400 hover:bg-slate-900 hover:text-slate-300"
+                                    } ${simStatus === "running" ? "opacity-50 cursor-not-allowed" : ""}`}
+                                >
+                                    <span className="font-bold text-xs truncate">{rocket.name}</span>
+                                    <div className="flex justify-between items-center mt-2">
+                                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 uppercase orbitron text-slate-300">
+                                            {rocket.type}
+                                        </span>
+                                        <i className="fa-solid fa-rocket text-xs opacity-40"></i>
+                                    </div>
+                                    {selectedRocketId === rocket.id && (
+                                        <span className="absolute top-1 right-1 flex h-2 w-2">
+                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
+                                        </span>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="mt-3 p-3 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px] text-slate-400">
+                            <span className="font-bold text-slate-300">{activePreset.name}</span>: {activePreset.desc}
+                        </div>
+                    </div>
+
+                    <div className="border-t border-slate-900 pt-5">
+                        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-widest mb-4">
+                            <i className="fa-solid fa-sliders mr-1 text-indigo-500"></i> STEP 2: 환경 물리 변수 제어
+                        </h2>
+
+                        <div className="space-y-5">
+                            <div>
+                                <div className="flex justify-between text-xs mb-1.5">
+                                    <span className="text-slate-300 font-medium">발사대 기하각 (Angle)</span>
+                                    <span className="orbitron font-bold text-indigo-400">{launchAngle}°</span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="15" 
+                                    max="90" 
+                                    value={launchAngle}
+                                    onChange={(e) => {
+                                        if (simStatus === "running") return;
+                                        setLaunchAngle(parseInt(e.target.value));
+                                    }}
+                                    disabled={simStatus === "running"}
+                                    className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                />
+                                <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+                                    <span>15° (수평 근접)</span>
+                                    <span>90° (완전 수직)</span>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div className="flex justify-between text-xs mb-1.5">
+                                    <span className="text-slate-300 font-medium">연료/추진제 충전량 (Propellant)</span>
+                                    <span className="orbitron font-bold text-indigo-400">
+                                        {fuelMass >= 1000 ? `${(fuelMass/1000).toFixed(1)} t` : `${fuelMass.toFixed(2)} kg`}
+                                    </span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min={activePreset.minFuelLimit} 
+                                    max={activePreset.maxFuelLimit} 
+                                    step={selectedRocketId === "galileo1" ? 0.01 : 100}
+                                    value={fuelMass}
+                                    onChange={(e) => {
+                                        if (simStatus === "running") return;
+                                        setFuelMass(parseFloat(e.target.value));
+                                    }}
+                                    disabled={simStatus === "running"}
+                                    className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500"
+                                />
+                                <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+                                    <span>최소 가압 마진</span>
+                                    <span className="text-[10px] text-amber-500/80 hover:underline cursor-pointer" onClick={() => setFuelMass(activePreset.nominalFuelMass)}>공칭 기본치 복원</span>
+                                    <span>탱크 가득</span>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div className="flex justify-between text-xs mb-1.5">
+                                    <span className="text-slate-300 font-medium">엔진 추력 세기 (Engine Power)</span>
+                                    <span className={`orbitron font-bold ${throttle > 100 ? "text-red-400" : "text-indigo-400"}`}>
+                                        {throttle}% {activePreset.type === "solid" ? "(고체 고정)" : ""}
+                                    </span>
+                                </div>
+                                <input 
+                                    type="range" 
+                                    min="50" 
+                                    max="120" 
+                                    value={activePreset.type === "solid" ? 100 : throttle}
+                                    onChange={(e) => {
+                                        if (simStatus === "running" || activePreset.type === "solid") return;
+                                        setThrottle(parseInt(e.target.value));
+                                    }}
+                                    disabled={simStatus === "running" || activePreset.type === "solid"}
+                                    className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-indigo-500 disabled:opacity-40"
+                                />
+                                <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+                                    <span>50% 최소 추력</span>
+                                    <span>120% 이중 가압 연소</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="border-t border-slate-900 pt-5 flex-grow">
+                        <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-widest mb-3">
+                            <i className="fa-solid fa-gauge-high mr-1 text-indigo-500"></i> 사전 안전 진단
+                        </h2>
+
+                        <div className="space-y-2.5">
+                            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-900 flex justify-between items-center">
+                                <div>
+                                    <h3 className="text-xs font-bold text-slate-300">추력 대 중량비 (TWR)</h3>
+                                    <p className="text-[10px] text-slate-500">지면 이륙에 최소 1.0 이상 필요</p>
+                                </div>
+                                <div className="text-right flex items-center space-x-2">
+                                    <span className="orbitron font-bold text-sm">{verticalTWR.toFixed(2)}</span>
+                                    <span className={`w-3 h-3 rounded-full ${
+                                        twrDiagnostic === "normal" ? "bg-emerald-500" :
+                                        twrDiagnostic === "warning" ? "bg-amber-500" : "bg-rose-500"
+                                    }`}></span>
+                                </div>
+                            </div>
+
+                            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-900 flex justify-between items-center">
+                                <div>
+                                    <h3 className="text-xs font-bold text-slate-300 font-sans">발사대 이탈 속도 (v_exit)</h3>
+                                    <p className="text-[10px] text-slate-500">기류 안정 한계: {minExitSpeedLimit} m/s</p>
+                                </div>
+                                <div className="text-right flex items-center space-x-2">
+                                    <span className="orbitron font-bold text-sm">
+                                        {estimatedExitSpeed > 0 ? `${estimatedExitSpeed.toFixed(1)}m/s` : "불가"}
+                                    </span>
+                                    <span className={`w-3 h-3 rounded-full ${
+                                        stabilityDiagnostic === "normal" ? "bg-emerald-500" :
+                                        stabilityDiagnostic === "warning" ? "bg-amber-500" : "bg-rose-500"
+                                    }`}></span>
+                                </div>
+                            </div>
+
+                            <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-900 flex justify-between items-center">
+                                <div>
+                                    <h3 className="text-xs font-bold text-slate-300">궤적 투사 각도 안전성</h3>
+                                    <p className="text-[10px] text-slate-500">기체 대기권 전단 마진 경계선</p>
+                                </div>
+                                <div className="text-right flex items-center space-x-2">
+                                    <span className="orbitron font-bold text-sm">{launchAngle}°</span>
+                                    <span className={`w-3 h-3 rounded-full ${
+                                        angleDiagnostic === "normal" ? "bg-emerald-500" :
+                                        angleDiagnostic === "warning" ? "bg-amber-500" : "bg-rose-500"
+                                    }`}></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="mt-3 p-3 rounded bg-slate-900 border border-indigo-950 text-[11px]">
+                            <i className="fa-solid fa-triangle-exclamation mr-1.5 text-amber-500"></i>
+                            {verticalTWR <= 1.0 ? (
+                                <span className="text-red-400">발사 중량 오버! 점화해도 이륙하지 못한 채 지상에서 폭발을 유도합니다. 연료를 감량하십시오.</span>
+                            ) : estimatedExitSpeed < minExitSpeedLimit ? (
+                                <span className="text-amber-400">이탈 속도가 마진에 못 미쳐 풍력에 뒤집힐(Tumbling) 위험이 높습니다. 추력을 키우거나 연료를 줄이십시오.</span>
+                            ) : launchAngle < 34 ? (
+                                <span className="text-rose-400">발사대 각도가 너무 낮아 대기 고압력 전단 저항에 의해 비행 중 기체가 깨질 수 있습니다.</span>
+                            ) : (
+                                <span className="text-emerald-400">발사 환경 안전 통과! 기체가 안전하고 안정한 공기역학 궤도 궤적을 뚫고 지나갈 확률이 높습니다.</span>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="pt-2">
+                        {simStatus === "idle" || simStatus === "success" || simStatus === "crashed" ? (
+                            <button
+                                onClick={startLaunchSimulation}
+                                className="w-full bg-gradient-to-r from-red-600 to-orange-500 hover:from-red-500 hover:to-orange-400 text-white font-extrabold py-3.5 px-4 rounded-xl shadow-lg shadow-red-950/40 hover:shadow-red-950 transition transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center space-x-2.5 text-sm"
+                            >
+                                <i className="fa-solid fa-fire text-lg animate-pulse"></i>
+                                <span className="orbitron uppercase tracking-widest text-base">LAUNCH IGNITION (발사)</span>
+                            </button>
+                        ) : (
+                            <button
+                                onClick={() => {
+                                    simRef.current.status = "idle";
+                                    setSimStatus("idle");
+                                }}
+                                className="w-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold py-3.5 px-4 rounded-xl transition flex items-center justify-center space-x-2 text-sm"
+                            >
+                                <i className="fa-solid fa-rotate-left"></i>
+                                <span>발사대 재설정 (Reset)</span>
+                            </button>
+                        )}
+                    </div>
+                </aside>
+
+                <main className="lg:col-span-8 flex flex-col overflow-hidden relative min-h-[450px]">
+                    <div className="absolute top-4 left-4 right-4 z-10 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="bg-slate-950/80 backdrop-blur border border-slate-900 rounded-lg p-2.5 flex items-center space-x-3">
+                            <div className="p-2 rounded bg-indigo-500/10 text-indigo-400 text-sm">
+                                <i className="fa-solid fa-mountain-sun"></i>
+                            </div>
+                            <div>
+                                <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">비행 고도 (Altitude)</p>
+                                <p className="orbitron text-sm font-black text-slate-100">
+                                    {altitude >= 1000 ? `${(altitude/1000).toFixed(2)} km` : `${altitude.toFixed(1)} m`}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-950/80 backdrop-blur border border-slate-900 rounded-lg p-2.5 flex items-center space-x-3">
+                            <div className="p-2 rounded bg-sky-500/10 text-sky-400 text-sm">
+                                <i className="fa-solid fa-gauge"></i>
+                            </div>
+                            <div>
+                                <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">연직 속도 (Velocity)</p>
+                                <p className="orbitron text-sm font-black text-slate-100">
+                                    {velocity.toFixed(1)} m/s
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-950/80 backdrop-blur border border-slate-900 rounded-lg p-2.5 flex items-center space-x-3">
+                            <div className="p-2 rounded bg-red-500/10 text-red-400 text-sm">
+                                <i className="fa-solid fa-person-running"></i>
+                            </div>
+                            <div>
+                                <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">승무원 중력 가속도</p>
+                                <p className="orbitron text-sm font-black text-slate-100">
+                                    {gForce.toFixed(1)} G
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-950/80 backdrop-blur border border-slate-900 rounded-lg p-2.5 flex items-center space-x-3">
+                            <div className="p-2 rounded bg-amber-500/10 text-amber-400 text-sm">
+                                <i className="fa-solid fa-gas-pump"></i>
+                            </div>
+                            <div className="flex-grow">
+                                <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold">남은 연료 (Fuel)</p>
+                                <div className="flex items-center justify-between">
+                                    <span className="orbitron text-sm font-black text-slate-100">
+                                        {Math.round((currentFuel / fuelMass) * 100)}%
+                                    </span>
+                                    <span className="text-[9px] text-slate-400 hidden sm:inline">
+                                        {currentFuel >= 1000 ? `${(currentFuel/1000).toFixed(1)} t` : `${currentFuel.toFixed(1)} kg`}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="flex-grow w-full relative bg-slate-950">
+                        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
+                        
+                        {simStatus === "idle" && (
+                            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 bg-slate-950/90 border border-indigo-900/60 text-slate-300 text-xs px-4 py-2.5 rounded-full backdrop-blur shadow-xl shadow-slate-950 flex items-center space-x-2">
+                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                                <span>시스템 가동 대기 중.. 발사 버튼을 누르시면 물리 계산이 개시됩니다.</span>
+                            </div>
+                        )}
+
+                        {simStatus === "success" && (
+                            <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6 z-20">
+                                <div className="max-w-md w-full bg-slate-900 border border-emerald-500/30 rounded-2xl p-6 text-center shadow-2xl shadow-emerald-950/20 animate-fade-in">
+                                    <div className="w-16 h-16 bg-emerald-500/10 text-emerald-400 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-500/20">
+                                        <i className="fa-solid fa-circle-check text-3xl"></i>
+                                    </div>
+                                    <h3 className="orbitron text-2xl font-black text-emerald-400 tracking-wider mb-2">MISSION ACCOMPLISHED</h3>
+                                    <p className="text-sm text-slate-200 font-bold mb-1">
+                                        {activePreset.name} 우주 진입 성공!
+                                    </p>
+                                    <p className="text-xs text-slate-400 leading-relaxed mb-4">
+                                        지상 중력 제약과 공기 저항력을 효율적으로 극복하고, 안전하게 지구 궤도에 화물을 안착시켰습니다.
+                                    </p>
+                                    
+                                    <div className="grid grid-cols-2 gap-2 text-left mb-5 bg-slate-950 p-3.5 rounded-lg border border-slate-800">
+                                        <div>
+                                            <span className="text-[9px] text-slate-500 block">연소 비행 시간</span>
+                                            <span className="orbitron text-xs text-slate-300 font-bold">{elapsedTime} 초</span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[9px] text-slate-500 block">최고 궤도 도달 고도</span>
+                                            <span className="orbitron text-xs text-slate-300 font-bold">
+                                                {maxAltitude >= 1000 ? `${(maxAltitude/1000).toFixed(2)} km` : `${maxAltitude.toFixed(1)} m`}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    <button 
+                                        onClick={() => {
+                                            simRef.current.status = "idle";
+                                            setSimStatus("idle");
+                                        }} 
+                                        className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2 px-4 rounded-xl transition"
+                                    >
+                                        처음부터 다시 설계하기
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {simStatus === "crashed" && (
+                            <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6 z-20">
+                                <div className="max-w-md w-full bg-slate-900 border border-rose-500/30 rounded-2xl p-6 text-center shadow-2xl shadow-rose-950/20 animate-fade-in">
+                                    <div className="w-16 h-16 bg-rose-500/10 text-rose-400 rounded-full flex items-center justify-center mx-auto mb-4 border border-rose-500/20">
+                                        <i className="fa-solid fa-triangle-exclamation text-3xl"></i>
+                                    </div>
+                                    <h3 className="orbitron text-xl font-black text-rose-500 tracking-wider mb-2">MISSION ABORTED</h3>
+                                    <p className="text-sm text-slate-200 font-bold mb-3">
+                                        {activePreset.name} 파괴 및 임무 실패
+                                    </p>
+                                    
+                                    <div className="text-xs text-slate-300 leading-relaxed bg-slate-950 p-4 rounded-xl border border-slate-800 text-left mb-5 max-h-48 overflow-y-auto">
+                                        {crashReason}
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2 text-left mb-5 bg-slate-950 p-3.5 rounded-lg border border-slate-800">
+                                        <div>
+                                            <span className="text-[9px] text-slate-500 block">최종 파손 고도</span>
+                                            <span className="orbitron text-xs text-slate-300 font-bold">
+                                                {altitude >= 1000 ? `${(altitude/1000).toFixed(2)} km` : `${altitude.toFixed(1)} m`}
+                                            </span>
+                                        </div>
+                                        <div>
+                                            <span className="text-[9px] text-slate-500 block">비행 비추력 시간</span>
+                                            <span className="orbitron text-xs text-slate-300 font-bold">{elapsedTime} 초</span>
+                                        </div>
+                                    </div>
+
+                                    <button 
+                                        onClick={() => {
+                                            simRef.current.status = "idle";
+                                            setSimStatus("idle");
+                                        }} 
+                                        className="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-2 px-4 rounded-xl transition"
+                                    >
+                                        설계 변수 재조정하기
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </main>
+            </div>
+
+            {showIntro && (
+                <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-6 z-50">
+                    <div className="max-w-2xl w-full bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl animate-fade-in flex flex-col max-h-[85vh]">
+                        
+                        <div className="bg-indigo-950/40 p-6 border-b border-slate-800 flex justify-between items-center">
+                            <div className="flex items-center space-x-3">
+                                <i className="fa-solid fa-graduation-cap text-2xl text-indigo-400"></i>
+                                <div>
+                                    <h3 className="text-lg font-bold text-slate-100">우주 비행 동역학 가이드 매뉴얼</h3>
+                                    <p className="text-xs text-slate-400">초보자를 위한 우주 비행 변수 조율 기초 이론</p>
+                                </div>
+                            </div>
+                            <button 
+                                onClick={() => setShowIntro(false)}
+                                className="text-slate-400 hover:text-white transition text-lg"
+                            >
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+
+                        <div className="p-6 overflow-y-auto space-y-5 text-sm text-slate-300 leading-relaxed">
+                            <p>
+                                반갑습니다! 이 시뮬레이터는 로켓 발사에 필요한 3가지 물리 동역학 변수(<strong className="text-indigo-400">발사 각도, 연료의 양, 가속 추력</strong>)를 직접 조정하며 어떻게 해야 기체가 추락하지 않고 안전하게 지구 궤도를 도달할 수 있는지 관측하는 교육용 도구입니다.
+                            </p>
+
+                            <div className="space-y-3.5 pt-2">
+                                <h4 className="font-bold text-slate-100 flex items-center">
+                                    <span className="w-1.5 h-3 bg-indigo-500 mr-2 rounded-full"></span>
+                                    1. 추력 대 중량비 (TWR, Thrust-to-Weight Ratio)
+                                </h4>
+                                <p className="text-xs text-slate-400 pl-3.5">
+                                    로켓이 내는 <strong>추력(밀어내는 힘)</strong>을 <strong>총 무게(건조중량 + 충전연료)</strong>로 나눈 값입니다. 이 값이 <strong>1.0 이하</strong>이면 로켓이 지면에서 뜨지 못한 채 발사대에 갇히게 되고 결국 폭발합니다. 연료를 너무 과도하게 많이 실으면 중량이 무거워져 TWR이 떨어지니 적정 수준을 유지해야 합니다.
+                                </p>
+
+                                <h4 className="font-bold text-slate-100 flex items-center">
+                                    <span className="w-1.5 h-3 bg-indigo-500 mr-2 rounded-full"></span>
+                                    2. 발사 가이드 레일 이탈 안정성
+                                </h4>
+                                <p className="text-xs text-slate-400 pl-3.5">
+                                    로켓의 뒤편에 붙어있는 날개(Fin)는 바람 속을 빠르게 뚫고 지나갈 때 비로소 기체를 수직으로 정렬시키는 공기역학 양력을 형성합니다. 가이드 레일을 빠져나갈 때 <strong>최소 15.0 m/s (설탕로켓은 13.8 m/s)</strong>를 확보하지 못하면, 가이드가 사라지자마자 미세 측풍에 의해 기수가 꺾여 공중에서 뒤집히며 빙글빙글 돌다 폭발하게 됩니다.
+                                </p>
+
+                                <h4 className="font-bold text-slate-100 flex items-center">
+                                    <span className="w-1.5 h-3 bg-indigo-500 mr-2 rounded-full"></span>
+                                    3. 발사대 각도 경사
+                                </h4>
+                                <p className="text-xs text-slate-400 pl-3.5">
+                                    발사 각도가 너무 낮아지면 수직으로 상승하는 힘이 약해져 땅 근처의 고밀도 고압 대기권을 통과하는 과정에서 전단 항력을 이기지 못해 구조적 한계치를 넘으며 파괴되거나, 충분한 궤도 에너지를 축적하기 전 연료가 바닥나 추락하게 됩니다.
+                                </p>
+                            </div>
+
+                            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs mt-3">
+                                <span className="font-semibold text-amber-400 block mb-1">💡 꿀팁 한마디:</span>
+                                사용자 전용 <strong className="text-indigo-400">Galileo-1 설탕로켓</strong>은 가벼운 소형 고체 기체로 이륙이 상대적으로 용이하나, 조금만 무거워져도 이탈 속도가 급격히 하락하므로 연료량 슬라이더를 0.3kg 부근으로 세밀히 튜닝해 보아야 비행에 완벽히 성공합니다.
+                            </div>
+                        </div>
+
+                        <div className="bg-slate-950 p-5 border-t border-slate-800 text-right">
+                            <button
+                                onClick={() => setShowIntro(false)}
+                                className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-6 rounded-xl text-xs transition"
+                            >
+                                시뮬레이터 시작하기
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+const container = document.getElementById('root');
+const root = ReactDOM.createRoot(container);
+root.render(<App />);
+</script>
+</body>
+</html>
